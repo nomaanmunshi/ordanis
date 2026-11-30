@@ -1,0 +1,37 @@
+.ordanis-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+  cursor: none;
+  user-select: none;
+}
+
+.intro-wordmark {
+  display: block;
+  width: min(1120px, 88vw);
+  height: auto;
+  overflow: visible;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-size: 215px;
+  font-weight: 720;
+  letter-spacing: -.055em;
+}
+
+.intro-wordmark-outline {
+  fill: transparent;
+  stroke: color-mix(in srgb, var(--text) 20%, transparent);
+  stroke-width: .65px;
+}
+
+.intro-wordmark-light {
+  filter: drop-shadow(0 0 18px color-mix(in srgb, var(--brand) 24%, transparent));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-wordmark-light { filter: none; }
+}

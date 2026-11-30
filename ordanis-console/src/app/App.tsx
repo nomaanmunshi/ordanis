@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import MarketingLayout from '../layouts/MarketingLayout'
 import ConsoleLayout from '../layouts/ConsoleLayout'
@@ -20,16 +21,39 @@ const SettingsPage = lazy(() => import('../pages/SettingsPage'))
 const NotFoundPage = lazy(() => import('../pages/NotFoundPage'))
 
 export default function App() {
-  const [booting, setBooting] = useState(true)
+  const reducedMotion = useReducedMotion()
+  const [introComplete, setIntroComplete] = useState(false)
+  const [routeReady, setRouteReady] = useState(false)
+  const onReady = useCallback(() => setRouteReady(true), [])
+  const booting = !introComplete || !routeReady
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setBooting(false), 850)
+    const timer = window.setTimeout(() => setIntroComplete(true), reducedMotion ? 150 : 2000)
     return () => window.clearTimeout(timer)
-  }, [])
+  }, [reducedMotion])
 
-  if (booting) return <StartupLoader />
+  useEffect(() => {
+    if (!booting) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = previousOverflow }
+  }, [booting])
 
-  return <Suspense fallback={<StartupLoader compact />}><Routes>
+  return <>
+    <div inert={booting} aria-hidden={booting ? true : undefined}>
+      <Suspense fallback={booting ? null : <StartupLoader compact />}>
+        <ReadyRoutes onReady={onReady} />
+      </Suspense>
+    </div>
+    <AnimatePresence>{booting && <StartupLoader key="startup" />}</AnimatePresence>
+  </>
+}
+
+// This effect runs only once the initial route has resolved its lazy imports.
+function ReadyRoutes({ onReady }: { onReady: () => void }) {
+  useEffect(onReady, [onReady])
+
+  return <Routes>
     <Route element={<MarketingLayout/>}><Route index element={<LandingPage/>}/></Route>
     <Route path="/console" element={<ConsoleLayout/>}>
       <Route index element={<OverviewPage/>}/>
@@ -47,5 +71,5 @@ export default function App() {
     </Route>
     <Route path="/dashboard" element={<Navigate to="/console" replace/>}/>
     <Route path="*" element={<NotFoundPage/>}/>
-  </Routes></Suspense>
+  </Routes>
 }
