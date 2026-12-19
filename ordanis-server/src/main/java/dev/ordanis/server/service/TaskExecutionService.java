@@ -61,8 +61,7 @@ public class TaskExecutionService {
     @Transactional
     public void complete(UUID workerId, UUID taskRunId, UUID leaseToken, String resultJson) {
         var task = lockedTask(taskRunId);
-        requireLease(task, workerId, leaseToken);
-        var now = Instant.now();
+        var now = requireLease(task, workerId, leaseToken);
 
         if (task.isCancellationRequested()) {
             task.cancel(now);
@@ -80,8 +79,7 @@ public class TaskExecutionService {
     public void fail(
             UUID workerId, UUID taskRunId, UUID leaseToken, String error, boolean retryable) {
         var task = lockedTask(taskRunId);
-        requireLease(task, workerId, leaseToken);
-        var now = Instant.now();
+        var now = requireLease(task, workerId, leaseToken);
 
         if (task.isCancellationRequested()) {
             task.cancel(now);
@@ -99,7 +97,8 @@ public class TaskExecutionService {
     private String validJson(String value) {
         if (value == null || value.isBlank()) return "{}";
         try {
-            objectMapper.readTree(value);
+            objectMapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(value);
             return value;
         } catch (JsonProcessingException exception) {
             throw new IllegalArgumentException("task result must be valid JSON");
@@ -111,14 +110,17 @@ public class TaskExecutionService {
                 .orElseThrow(() -> new EntityNotFoundException("task run not found: " + taskRunId));
     }
 
-    private void requireLease(TaskRunEntity task, UUID workerId, UUID leaseToken) {
+    private Instant requireLease(TaskRunEntity task, UUID workerId, UUID leaseToken) {
         if (task.getStatus() != TaskStatus.RUNNING
                 || !Objects.equals(task.getWorkerId(), workerId)
                 || !Objects.equals(task.getLeaseToken(), leaseToken)) {
             throw new IllegalStateException("task lease is no longer valid");
         }
-        if (task.getLeaseUntil() == null || task.getLeaseUntil().isBefore(Instant.now())) {
+        var now = taskLeaseDao.databaseTime();
+        if (task.getLeaseUntil() == null || !task.getLeaseUntil().isAfter(now)
+                || !task.getStartedAt().plusSeconds(task.getTimeoutSeconds()).isAfter(now)) {
             throw new IllegalStateException("task lease has expired");
         }
+        return now;
     }
 }

@@ -5,6 +5,7 @@ plugins {
 }
 
 dependencies {
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     implementation(project(":ordanis-engine"))
     implementation(project(":ordanis-protocol"))
 

@@ -28,6 +28,12 @@ public class ApiExceptionHandler {
     }
 
 
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    ApiModels.ErrorResponse malformedBody() {
+        return new ApiModels.ErrorResponse("INVALID_REQUEST", "invalid request body", List.of());
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     ApiModels.ErrorResponse invalidArgument(IllegalArgumentException exception) {
