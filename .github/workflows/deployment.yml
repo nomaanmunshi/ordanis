@@ -1,0 +1,48 @@
+name: Local release rehearsal
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: ordanis-ci
+      VITE_DATA_MODE: live
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release scripts
+        run: |
+          shellcheck scripts/apply-release.sh scripts/check-release.sh
+          docker compose config --quiet
+      - name: Build two labeled image sets locally
+        run: |
+          docker compose pull postgres
+          for tag in first candidate; do
+            ORDANIS_TAG=$tag docker compose build
+          done
+          for svc in server worker console; do
+            test "$(docker image inspect -f '{{.Id}}' ordanis-$svc:first)" != "$(docker image inspect -f '{{.Id}}' ordanis-$svc:candidate)"
+          done
+      - name: Verify upgrade, database persistence and rollback
+        run: |
+          first=$(scripts/apply-release.sh first)
+          docker compose down
+          candidate=$(scripts/apply-release.sh candidate "$first")
+          restored=$(scripts/apply-release.sh first "$candidate")
+          printf 'Verified run IDs\n%s\n%s\n%s\n' "$first" "$candidate" "$restored" >> "$GITHUB_STEP_SUMMARY"
+      - name: Show health and service logs on failure
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --tail 60 server worker console
+      - name: Remove isolated runner stack
+        if: always()
+        run: docker compose down --volumes
