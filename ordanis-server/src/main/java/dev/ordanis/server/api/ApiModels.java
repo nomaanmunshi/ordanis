@@ -5,6 +5,8 @@ import dev.ordanis.engine.state.TaskStatus;
 import dev.ordanis.engine.state.WorkflowStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 
@@ -16,14 +18,14 @@ public final class ApiModels {
     private ApiModels() {}
 
     public record CreateWorkflowRequest(
-            @NotBlank String name,
-            @NotEmpty List<@Valid TaskRequest> tasks) {}
+            @NotBlank @Size(max = 160) String name,
+            @NotEmpty List<@Valid @NotNull TaskRequest> tasks) {}
 
     public record TaskRequest(
-            @NotBlank String id,
-            @NotBlank String type,
-            @NotBlank String handler,
-            List<String> dependsOn,
+            @NotBlank @Size(max = 120) String id,
+            @NotBlank @Size(max = 80) String type,
+            @NotBlank @Size(max = 160) String handler,
+            List<@NotBlank String> dependsOn,
             @Min(0) Integer priority,
             @Min(1) Integer maxAttempts,
             @Min(1) Integer timeoutSeconds,

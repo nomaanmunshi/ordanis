@@ -44,7 +44,7 @@ public class TaskLeaseDao {
                 SET status = 'RUNNING',
                     worker_id = :workerId,
                     lease_token = :leaseToken,
-                    lease_until = now() + (:leaseSeconds * interval '1 second'),
+                    lease_until = now() + (LEAST(:leaseSeconds, t.timeout_seconds) * interval '1 second'),
                     started_at = now(),
                     finished_at = NULL,
                     attempt = t.attempt + 1,
@@ -93,13 +93,15 @@ public class TaskLeaseDao {
                 .addValue("leaseSeconds", leaseDuration.toSeconds());
         var rows = jdbc.query("""
                 UPDATE task_runs
-                SET lease_until = now() + (:leaseSeconds * interval '1 second'),
+                SET lease_until = LEAST(clock_timestamp() + (:leaseSeconds * interval '1 second'),
+                                        started_at + (timeout_seconds * interval '1 second')),
                     entity_version = entity_version + 1
                 WHERE id = :taskRunId
                   AND worker_id = :workerId
                   AND lease_token = :leaseToken
                   AND status = 'RUNNING'
-                  AND started_at + (timeout_seconds * interval '1 second') > now()
+                  AND lease_until > clock_timestamp()
+                  AND started_at + (timeout_seconds * interval '1 second') > clock_timestamp()
                 RETURNING cancellation_requested, lease_until
                 """, params, (rs, rowNum) -> new HeartbeatResult(
                 rs.getBoolean("cancellation_requested"),
@@ -124,7 +126,16 @@ public class TaskLeaseDao {
                   AND worker_id = :workerId
                   AND lease_token = :leaseToken
                   AND status = 'RUNNING'
+                  AND lease_until > clock_timestamp()
+                  AND started_at + (timeout_seconds * interval '1 second') > clock_timestamp()
                 """, params) == 1;
+    }
+
+    // Check the database clock after acquiring the task lock. Transaction time can
+    // precede a lock wait and the application clock may differ from PostgreSQL.
+    public Instant databaseTime() {
+        return jdbc.getJdbcTemplate().queryForObject(
+                "SELECT clock_timestamp()", java.sql.Timestamp.class).toInstant();
     }
 
     public int queueReadyTasks(UUID workflowRunId) {
@@ -241,8 +252,8 @@ public class TaskLeaseDao {
                     FROM task_runs
                     WHERE status = 'RUNNING'
                       AND (
-                          lease_until < now()
-                          OR started_at + (timeout_seconds * interval '1 second') < now()
+                          lease_until <= now()
+                          OR started_at + (timeout_seconds * interval '1 second') <= now()
                       )
                     ORDER BY lease_until NULLS FIRST
                     FOR UPDATE SKIP LOCKED
@@ -256,7 +267,7 @@ public class TaskLeaseDao {
                     END,
                     available_at = CASE
                         WHEN NOT task.cancellation_requested AND task.attempt < task.max_attempts
-                            THEN now() + make_interval(secs => LEAST(30, CAST(power(2, task.attempt) AS integer)))
+                            THEN now() + make_interval(secs => LEAST(30, (1 << LEAST(5, GREATEST(0, task.attempt - 1)))))
                         ELSE task.available_at
                     END,
                     error_message = CASE
