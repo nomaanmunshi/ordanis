@@ -5,3 +5,7 @@
 .git
 .idea
 .DS_Store
+**/.env*
+**/*.tsbuildinfo
+**/playwright-report
+**/test-results
