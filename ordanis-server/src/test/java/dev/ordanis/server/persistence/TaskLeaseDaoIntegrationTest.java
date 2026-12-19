@@ -9,8 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import org.junit.jupiter.api.AfterAll;
 
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -21,17 +20,32 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(properties = "ordanis.scheduler.recovery-interval-ms=3600000")
-@Testcontainers(disabledWithoutDocker = true)
 class TaskLeaseDaoIntegrationTest {
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
+    static PostgreSQLContainer<?> postgres;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        String url = System.getenv("ORDANIS_TEST_DB_URL");
+        if (url == null) {
+            postgres = new PostgreSQLContainer<>("postgres:17-alpine");
+            postgres.start();
+            registry.add("spring.datasource.url", postgres::getJdbcUrl);
+            registry.add("spring.datasource.username", postgres::getUsername);
+            registry.add("spring.datasource.password", postgres::getPassword);
+        } else {
+            if (!url.startsWith("jdbc:postgresql://127.0.0.1:") || !url.endsWith("/ordanis_test")) {
+                throw new IllegalArgumentException("Use an isolated local ordanis_test database");
+            }
+            registry.add("spring.datasource.url", () -> url);
+            registry.add("spring.datasource.username", () -> System.getenv("ORDANIS_TEST_DB_USER"));
+            registry.add("spring.datasource.password", () -> System.getenv().getOrDefault("ORDANIS_TEST_DB_PASSWORD", ""));
+        }
         registry.add("ordanis.grpc-port", () -> 0);
+    }
+
+    @AfterAll
+    static void stopDatabase() {
+        if (postgres != null) postgres.stop();
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -39,6 +53,7 @@ class TaskLeaseDaoIntegrationTest {
     @Autowired TaskLeaseDao taskLeaseDao;
     @Autowired dev.ordanis.server.service.TaskExecutionService execution;
     @Autowired JdbcTemplate jdbc;
+    @Autowired dev.ordanis.server.service.RunService runs;
 
     UUID workflow;
     UUID run;
@@ -171,5 +186,31 @@ class TaskLeaseDaoIntegrationTest {
             for (var claim : claims) if (claim.get(15, java.util.concurrent.TimeUnit.SECONDS)) won++;
             assertThat(won).isEqualTo(1);
         }
+    }
+
+    @Test
+    void cancelWhileRunningRejectsTheLateResult() {
+        var worker = UUID.randomUUID();
+        var lease = taskLeaseDao.lease(worker, List.of("JAVA"), Duration.ofSeconds(30)).orElseThrow();
+        runs.cancel(run);
+        execution.complete(worker, task, lease.leaseToken(), "42");
+        assertThat(jdbc.queryForObject("SELECT status FROM task_runs WHERE id=?", String.class, task))
+                .isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT result_json FROM task_runs WHERE id=?", String.class, task))
+                .isNull();
+    }
+
+    @Test
+    void retryBudgetExhaustionFailsRunAndInvalidJsonRollsBack() {
+        jdbc.update("UPDATE task_runs SET max_attempts=1 WHERE id=?", task);
+        var worker = UUID.randomUUID();
+        var lease = taskLeaseDao.lease(worker, List.of("JAVA"), Duration.ofSeconds(30)).orElseThrow();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> execution.complete(worker, task, lease.leaseToken(), "42 43"))
+                .isInstanceOf(IllegalArgumentException.class);
+        execution.fail(worker, task, lease.leaseToken(), "failed", true);
+        assertThat(jdbc.queryForObject("SELECT status FROM workflow_runs WHERE id=?", String.class, run))
+                .isEqualTo("FAILED");
+        assertThat(taskLeaseDao.lease(worker, List.of("JAVA"), Duration.ofSeconds(30))).isEmpty();
     }
 }

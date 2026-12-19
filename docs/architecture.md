@@ -4,15 +4,11 @@
 
 Ordanis starts as a modular monolith plus independently running workers.
 
-```text
-REST clients
-    |
-    v
-Ordanis server ---- PostgreSQL
-    |
-    | gRPC: register, lease, heartbeat, progress, result
-    v
-Java workers
+```mermaid
+flowchart TD
+  Clients["REST clients"] --> Server["Ordanis coordinator"]
+  Server --> Database["PostgreSQL"]
+  Workers["Java workers"] -->|"gRPC claims and results"| Server
 ```
 
 The server is the control plane and durable scheduler. Workers are the data plane and execute user-defined handlers.

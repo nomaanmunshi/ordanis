@@ -10,3 +10,7 @@
 **/dist/
 playwright-report/
 test-results/
+
+/experiments/stubs/
+/experiments/__pycache__/
+/.venv/
